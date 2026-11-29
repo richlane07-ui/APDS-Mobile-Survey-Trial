@@ -1,0 +1,13 @@
+(()=>{
+const $=id=>document.getElementById(id), status=$('vaultStatus');
+let pending=0;
+const db=new Promise((resolve,reject)=>{const r=indexedDB.open('apds-evidence-v526',1);r.onupgradeneeded=()=>r.result.createObjectStore('media',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+async function all(){const d=await db;return new Promise((ok,no)=>{const r=d.transaction('media').objectStore('media').getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+async function refresh(){try{const rows=await all();$('vaultCount').textContent=`${rows.length} saved files · ${(rows.reduce((s,r)=>s+r.blob.size,0)/1048576).toFixed(1)} MB`;const list=$('vaultList');list.replaceChildren();for(const r of rows){const b=document.createElement('button');b.textContent='Download '+r.filename;b.onclick=()=>download(r.blob,r.filename);list.append(b)}}catch(e){status.textContent='Storage unavailable: '+e.message}}
+function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+window.apdsVaultSave=async(blob,filename,type)=>{pending++;status.textContent='Saving evidence…';try{const d=await db;const context=Object.fromEntries(['customer','site','plant','position','engineer'].map(k=>[k,$(k)?.value||'']));const row={id:crypto.randomUUID(),filename,type,context,capturedAt:new Date().toISOString(),blob};await new Promise((ok,no)=>{const t=d.transaction('media','readwrite');t.objectStore('media').add(row);t.oncomplete=ok;t.onabort=t.onerror=()=>no(t.error)});status.textContent='Evidence saved on device. Export a backup.';await refresh();return true}catch(e){status.textContent='SAVE FAILED — download original immediately: '+e.message;alert(status.textContent);return false}finally{pending--}};
+$('vaultManifest').onclick=async()=>{try{const rows=await all();download(new Blob([JSON.stringify({schema:'apds.vault.526',files:rows.map(({blob,...r})=>({...r,size:blob.size,mime:blob.type}))},null,2)],{type:'application/json'}),'APDS_evidence_manifest.json')}catch(e){status.textContent=e.message}};
+$('vaultPersist').onclick=async()=>{try{status.textContent=await navigator.storage?.persist?.()?'Persistent storage granted; backups still required.':'Persistent storage not granted; export frequently.'}catch(e){status.textContent=e.message}};
+for(const id of ['photoCamera','photoGallery','videoCamera','videoGallery','audioCapture','audioGallery'])$(id).addEventListener('change',e=>{for(const f of Array.from(e.target.files||[]))window.apdsVaultSave(f,f.name,f.type)},true);
+window.addEventListener('beforeunload',e=>{if(pending){e.preventDefault();e.returnValue=''}});refresh();
+})();
